@@ -16,6 +16,7 @@
     matchesLoading: false,
     matchesError: "",
     matchesStale: false,
+    feedStatus: { enabled: false, lastUpdatedAt: null, stale: false, error: null },
     activeMatchId: null,
     match: null,
     matchLoading: false,
@@ -216,6 +217,7 @@
         <div><p class="eyebrow">WELCOME TO KRIKBUZZ LIVE</p><h2>One match. Every moment.</h2><p>Live scores and match features appear here when the server has match data.</p></div>
         <div class="banner-mark" aria-hidden="true">K</div>
       </section>
+        ${state.feedStatus.enabled ? `<p class="feed-status ${state.feedStatus.stale ? "is-stale" : ""}" role="status">${state.feedStatus.stale ? "Cricket feed is stale" : "Cricket feed"}${state.feedStatus.lastUpdatedAt ? ` · Last updated ${escapeHtml(new Date(state.feedStatus.lastUpdatedAt).toLocaleString())}` : " · Waiting for first update"}${state.feedStatus.error ? ` · ${escapeHtml(state.feedStatus.error)}` : ""}</p>` : ""}
       ${state.matchesError ? `<div class="error-card" role="alert"><p>${escapeHtml(state.matchesError)}</p></div>` : ""}
       <div class="matches-groups">
         ${renderMatchSection("Live", live, featuredId, "No live matches right now.", "Live match data will appear here when available.")}
@@ -250,10 +252,12 @@
   function renderMatchCard(match, featured) {
     const live = ["LIVE", "BREAK", "IN_PROGRESS"].includes(String(match.status).toUpperCase());
     const statusClass = match.status === "BREAK" ? "is-break" : live ? "is-live" : "";
-    const score = live ? `${match.runs}/${match.wickets} · ${match.overs} ov` : "";
-    const mainTeam = match.battingTeam || match.homeTeam;
-    const otherTeam = match.bowlingTeam || match.awayTeam;
-    const supporting = match.startTime
+    const score = live && !match.provider ? `${match.runs}/${match.wickets} · ${match.overs} ov` : "";
+    const mainTeam = match.provider ? match.homeTeam : match.battingTeam || match.homeTeam;
+    const otherTeam = match.provider ? match.awayTeam : match.bowlingTeam || match.awayTeam;
+    const supporting = match.provider && match.statusText
+      ? match.statusText
+      : match.startTime
       ? new Date(match.startTime).toLocaleString()
       : String(match.status).toUpperCase() === "UPCOMING" || String(match.status).toUpperCase() === "SCHEDULED"
         ? "Start time not provided"
@@ -264,10 +268,10 @@
       <article class="match-card ${featured ? "match-card-featured" : ""}">
         <div class="match-card-top"><span class="match-title">${escapeHtml(match.title || `${mainTeam} vs ${otherTeam}`)}</span><span class="status-pill ${statusClass}">${escapeHtml(statusLabel(match.status))}</span></div>
         <div class="match-teams">
-          <div class="match-team-row"><span class="match-team-name"><span class="team-badge" aria-hidden="true">${escapeHtml(String(mainTeam || "?").slice(0, 1))}</span>${escapeHtml(mainTeam)}</span><span class="match-team-score">${escapeHtml(score)}</span></div>
-          <div class="match-team-row"><span class="match-team-name"><span class="team-badge" aria-hidden="true">${escapeHtml(String(otherTeam || "?").slice(0, 1))}</span>${escapeHtml(otherTeam)}</span><span class="section-label">${live ? "Bowling" : ""}</span></div>
+          <div class="match-team-row"><span class="match-team-name"><span class="team-badge" aria-hidden="true">${escapeHtml(String(mainTeam || "?").slice(0, 1))}</span>${escapeHtml(mainTeam)}</span><span class="match-team-score">${escapeHtml(match.provider ? match.homeScore || "—" : score)}</span></div>
+          <div class="match-team-row"><span class="match-team-name"><span class="team-badge" aria-hidden="true">${escapeHtml(String(otherTeam || "?").slice(0, 1))}</span>${escapeHtml(otherTeam)}</span><span class="match-team-score">${escapeHtml(match.provider ? match.awayScore || "—" : live ? "Bowling" : "")}</span></div>
         </div>
-        <div class="match-detail"><span>${escapeHtml(supporting)}</span>${live ? `<span>${escapeHtml(match.battingTeam)} batting</span>` : ""}</div>
+        <div class="match-detail"><span>${escapeHtml(supporting)}</span>${live && !match.provider ? `<span>${escapeHtml(match.battingTeam)} batting</span>` : ""}</div>
         <a class="match-card-action" href="${matchPath(match.id, "overview")}" data-nav><span>Open match centre</span><span aria-hidden="true">→</span></a>
       </article>
     `;
@@ -289,25 +293,52 @@
     }
     const match = state.match;
     const summary = matchSummaryForTarget(match);
+    const matchTabs = match.provider ? ["overview", "chat"] : tabs;
+    const selectedTab = matchTabs.includes(route.tab) ? route.tab : "overview";
     return `
       <div class="match-page">
         <div class="page-intro match-page-intro">
-          <div><p class="eyebrow">MATCH CENTRE</p><h1>${escapeHtml(match.title || `${match.homeTeam} vs ${match.awayTeam}`)}</h1><p class="page-subtitle">Ball-by-ball coverage from the match data currently available.</p></div>
+          <div><p class="eyebrow">MATCH CENTRE</p><h1>${escapeHtml(match.title || `${match.homeTeam} vs ${match.awayTeam}`)}</h1><p class="page-subtitle">${match.provider ? "Match-level score data from Cricket Data." : "Ball-by-ball coverage from the match data currently available."}</p></div>
           <a class="text-link" href="/" data-nav>← All matches</a>
         </div>
         ${renderScoreboard(match, summary)}
         <div class="match-tabs" role="tablist" aria-label="Match centre sections" data-tablist>
-          ${tabs.map((tab) => `<button id="tab-${tab}" class="match-tab" type="button" role="tab" aria-selected="${route.tab === tab}" aria-controls="tab-panel" tabindex="${route.tab === tab ? "0" : "-1"}" data-tab="${tab}">${tabLabels[tab]}</button>`).join("")}
+          ${matchTabs.map((tab) => `<button id="tab-${tab}" class="match-tab" type="button" role="tab" aria-selected="${selectedTab === tab}" aria-controls="tab-panel" tabindex="${selectedTab === tab ? "0" : "-1"}" data-tab="${tab}">${tabLabels[tab]}</button>`).join("")}
         </div>
-        <div class="match-layout">
+        ${match.provider ? `
+          <div class="match-layout match-layout-provider">
+            <section class="match-primary" id="tab-panel" role="tabpanel" aria-labelledby="tab-${selectedTab}" tabindex="0">
+              ${selectedTab === "chat" ? renderChatTab() : renderProviderOverview(match)}
+            </section>
+          </div>
+        ` : `<div class="match-layout">
           <section class="match-primary" id="tab-panel" role="tabpanel" aria-labelledby="tab-${route.tab}" tabindex="0">
-            ${renderTab(route.tab, match)}
+            ${renderTab(selectedTab, match)}
           </section>
           <aside class="match-sidebar" aria-label="Match information">
-            ${renderSidebar(route.tab, match, summary)}
+            ${renderSidebar(selectedTab, match, summary)}
           </aside>
-        </div>
+        </div>`}
       </div>
+    `;
+  }
+
+  function renderProviderOverview(match) {
+    const updatedAt = match.updatedAt || state.feedStatus.lastUpdatedAt;
+    const timestamp = updatedAt ? new Date(updatedAt).toLocaleString() : "Not updated yet";
+    return `
+      ${state.feedStatus.stale ? `<div class="error-card" role="alert"><strong>Showing stale cricket data.</strong><p>${escapeHtml(state.feedStatus.error || "The latest feed update failed.")}</p></div>` : ""}
+      <section class="surface-card" aria-label="Provider match score">
+        <div class="surface-card-heading"><div><h2>Match score</h2><p>${escapeHtml(match.matchType || "Match type not supplied")}</p></div><span class="status-pill ${match.status === "LIVE" ? "is-live" : ""}">${escapeHtml(statusLabel(match.status))}</span></div>
+        <div class="match-facts">
+          <div class="fact-card"><span class="fact-label">${escapeHtml(match.homeTeam)}</span><span class="fact-value">${escapeHtml(match.homeScore || "Score not supplied")}</span></div>
+          <div class="fact-card"><span class="fact-label">${escapeHtml(match.awayTeam)}</span><span class="fact-value">${escapeHtml(match.awayScore || "Score not supplied")}</span></div>
+        </div>
+        ${match.statusText ? `<p class="scorecard-note">${escapeHtml(match.statusText)}</p>` : ""}
+        ${match.startTime ? `<p class="scorecard-note">Scheduled ${escapeHtml(new Date(match.startTime).toLocaleString())}</p>` : ""}
+        <p class="scorecard-note">Cricket Data score feed · Last updated ${escapeHtml(timestamp)}</p>
+        <p class="scorecard-note">This feed provides match-level scores only; it does not supply ball-by-ball commentary, squads, or scorecards.</p>
+      </section>
     `;
   }
 
@@ -317,6 +348,20 @@
   }
 
   function renderScoreboard(match, summary) {
+    if (match.provider) {
+      const updatedAt = match.updatedAt || state.feedStatus.lastUpdatedAt;
+      return `
+        <section class="scoreboard" aria-label="Match scoreboard">
+          <div class="scoreboard-top"><span class="scoreboard-title">${escapeHtml(match.title || `${match.homeTeam} vs ${match.awayTeam}`)}</span><span class="status-pill ${match.status === "LIVE" ? "is-live" : ""}">${escapeHtml(statusLabel(match.status))}</span></div>
+          <div class="scoreboard-content provider-scoreboard">
+            <div class="score-team"><div class="score-team-label">${escapeHtml(match.homeTeam)}</div><div class="score-team-number">${escapeHtml(match.homeScore || "—")}</div></div>
+            <div class="score-vs"><span>${escapeHtml(match.matchType || "CRICKET DATA")}</span><strong>VS</strong><small>${escapeHtml(match.statusText || "")}</small></div>
+            <div class="score-team score-team-away"><div class="score-team-label">${escapeHtml(match.awayTeam)}</div><div class="score-team-number">${escapeHtml(match.awayScore || "—")}</div></div>
+          </div>
+          <div class="scoreboard-footer"><span>Cricket Data${updatedAt ? ` · Updated ${escapeHtml(new Date(updatedAt).toLocaleString())}` : ""}</span>${state.feedStatus.stale ? '<strong class="stale-label">Stale data</strong>' : ""}</div>
+        </section>
+      `;
+    }
     const inningsBreak = match.status === "BREAK";
     const targetRuns = summary && Number.parseInt(String(summary.score).split("/")[0], 10);
     const targetLine = Number.isFinite(targetRuns)
@@ -769,6 +814,7 @@
       try {
         const result = await api("/api/matches");
         state.matches = Array.isArray(result.matches) ? result.matches : [];
+        state.feedStatus = result.feed && typeof result.feed === "object" ? result.feed : state.feedStatus;
         state.matchesLoaded = true;
         state.matchesStale = false;
       } catch (error) {
@@ -814,6 +860,7 @@
       if (requestId !== matchRequestId || !isCurrentMatchRoute(id)) return;
       const result = await api("/api/matches");
       state.matches = result && Array.isArray(result.matches) ? result.matches : state.matches;
+      if (result && result.feed && typeof result.feed === "object") state.feedStatus = result.feed;
       const match = state.matches.find((item) => item.id === id);
       if (!match) {
         state.match = null;
@@ -944,6 +991,15 @@
   }
 
   function handleLiveMessage(message) {
+    if (message.type === "feed-status" && message.feed) {
+      state.feedStatus = message.feed;
+      if (state.match && state.match.provider && state.feedStatus.lastUpdatedAt) {
+        state.match.updatedAt = state.feedStatus.lastUpdatedAt;
+        updateListMatch(state.match);
+      }
+      render();
+      return;
+    }
     if (message.type === "ball" && Number.isSafeInteger(message.seq)) {
       const added = rememberBall(message);
       let scoreUpdated = false;
@@ -1285,6 +1341,9 @@
   });
   document.getElementById("signout-button").addEventListener("click", signOut);
   window.addEventListener("popstate", routeChanged);
+  window.setInterval(() => {
+    if (state.route && state.route.page === "matches") refreshMatches();
+  }, 60_000);
 
   render();
   routeChanged();

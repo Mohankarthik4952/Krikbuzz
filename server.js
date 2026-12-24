@@ -7,6 +7,7 @@ const path = require("node:path");
 const { URL } = require("node:url");
 const { WebSocket, WebSocketServer } = require("ws");
 const { createStore } = require("./database");
+const { fetchCricketScores } = require("./cricket-feed");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -131,9 +132,16 @@ function currentMatch(match) {
     overs: oversText(match.legalBalls),
     runRate: Number(runRate.toFixed(2)),
     lastSeq: match.nextSeq - 1,
-    updatedAt: [...match.balls].reverse().find(
+    provider: match.provider || null,
+    externalMatchId: match.externalMatchId || null,
+    matchType: match.matchType || null,
+    statusText: match.statusText || null,
+    homeScore: match.homeScore || null,
+    awayScore: match.awayScore || null,
+    startTime: match.startTime || null,
+    updatedAt: match.feedUpdatedAt || [...match.balls].reverse().find(
       (ball) => ball.cycle === match.cycle && ball.innings === match.innings,
-    )?.timestamp || null,
+    )?.timestamp || match.updatedAt || null,
   };
 }
 
@@ -324,6 +332,24 @@ function scorePredictions(match, innings, overNumber) {
 function createSystem(options = {}) {
   const simulatorConfigured = (process.env.SIMULATOR_ENABLED || "").toLowerCase() === "true";
   const simulatorEnabled = options.simulator === undefined ? simulatorConfigured : options.simulator === true;
+  const cricketFeedEnabled = options.cricketFeedEnabled === undefined
+    ? (process.env.CRICKET_FEED_ENABLED || "").toLowerCase() === "true"
+    : options.cricketFeedEnabled === true;
+  const cricketApiKey = process.env.CRICKET_API_KEY || "";
+  const cricketPollIntervalSeconds = Number(
+    options.cricketPollIntervalSeconds ?? process.env.CRICKET_POLL_INTERVAL_SECONDS ?? 900,
+  );
+  const cricketDailyLimit = Number(options.cricketDailyLimit ?? process.env.CRICKET_FEED_DAILY_LIMIT ?? 100);
+  if (cricketFeedEnabled && !cricketApiKey) {
+    throw new Error("CRICKET_API_KEY must be set when CRICKET_FEED_ENABLED=true.");
+  }
+  if (cricketFeedEnabled && (!Number.isInteger(cricketPollIntervalSeconds) || cricketPollIntervalSeconds < 30 ||
+    cricketPollIntervalSeconds > 86_400)) {
+    throw new Error("CRICKET_POLL_INTERVAL_SECONDS must be an integer between 30 and 86400.");
+  }
+  if (cricketFeedEnabled && (!Number.isInteger(cricketDailyLimit) || cricketDailyLimit < 1)) {
+    throw new Error("CRICKET_FEED_DAILY_LIMIT must be a positive integer.");
+  }
   const seedDemoMatch = options.seedDemoMatch === undefined
     ? simulatorConfigured || options.simulator === true
     : options.seedDemoMatch === true;
@@ -338,6 +364,14 @@ function createSystem(options = {}) {
     throw new Error("ADMIN_BOOTSTRAP_TOKEN must be set to at least 32 characters when ADMIN_EMAIL is configured in production.");
   }
   const state = makeInitialState(seedDemoMatch);
+  const feedStatus = {
+    enabled: cricketFeedEnabled,
+    lastUpdatedAt: null,
+    stale: false,
+    error: null,
+    requestsToday: 0,
+    dailyLimit: cricketFeedEnabled ? cricketDailyLimit : null,
+  };
   const clients = new Map();
   const chatTimes = new Map();
   const authAttempts = new Map();
@@ -372,6 +406,9 @@ function createSystem(options = {}) {
   });
   const websocketServer = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   let simulator = null;
+  let cricketFeedTimer = null;
+  let cricketFeedPoll = null;
+  let providerQuotaReached = false;
   let nextInningsTimer = null;
   let listening = false;
   let ballInFlight = false;
@@ -416,6 +453,156 @@ function createSystem(options = {}) {
 
   function findMatch(matchId) {
     return state.matches.find((match) => match.id === matchId);
+  }
+
+  function publicFeedStatus() {
+    return { ...feedStatus };
+  }
+
+  function providerMatchSignature(match) {
+    return JSON.stringify([
+      match.title,
+      match.homeTeam,
+      match.awayTeam,
+      match.status,
+      match.matchType,
+      match.statusText,
+      match.homeScore,
+      match.awayScore,
+      match.startTime,
+    ]);
+  }
+
+  async function pollCricketFeed() {
+    if (!cricketFeedEnabled || providerQuotaReached) return false;
+    if (cricketFeedPoll) return cricketFeedPoll;
+    cricketFeedPoll = (async () => {
+      const requestTime = new Date();
+      const previousMatches = [];
+      try {
+        const reservation = await store.reserveCricketFeedRequest?.(
+          requestTime,
+          cricketPollIntervalSeconds * 1_000,
+          cricketDailyLimit,
+        );
+        if (reservation && !reservation.allowed) {
+          feedStatus.requestsToday = reservation.state.requestCount;
+          if (reservation.reason === "daily-limit") providerQuotaReached = true;
+          return false;
+        }
+        if (reservation) feedStatus.requestsToday = reservation.state.requestCount;
+
+        const fetchScores = options.fetchCricketScores || fetchCricketScores;
+        const result = await fetchScores({
+          apiKey: cricketApiKey,
+          fetchImpl: options.cricketFetch || fetch,
+        });
+        if (!result || !Array.isArray(result.matches)) {
+          throw new Error("Cricket data provider returned an invalid cricScore response.");
+        }
+        const changedMatches = [];
+        for (const incoming of result.matches) {
+          if (!incoming || incoming.provider !== "cricketdata" || !incoming.externalMatchId) continue;
+          let match = state.matches.find((item) =>
+            item.provider === incoming.provider && item.externalMatchId === incoming.externalMatchId,
+          );
+          if (!match) {
+            match = {
+              ...incoming,
+              balls: [],
+              predictions: [],
+              chat: [],
+              summaries: [],
+            };
+            state.matches.push(match);
+            previousMatches.push({ match, isNew: true });
+            changedMatches.push(match);
+            continue;
+          }
+          const before = providerMatchSignature(match);
+          previousMatches.push({
+            match,
+            isNew: false,
+            fields: {
+              title: match.title,
+              homeTeam: match.homeTeam,
+              awayTeam: match.awayTeam,
+              status: match.status,
+              matchType: match.matchType,
+              statusText: match.statusText,
+              homeScore: match.homeScore,
+              awayScore: match.awayScore,
+              startTime: match.startTime,
+              feedUpdatedAt: match.feedUpdatedAt,
+            },
+          });
+          for (const field of [
+            "title", "homeTeam", "awayTeam", "status", "matchType", "statusText",
+            "homeScore", "awayScore", "startTime",
+          ]) {
+            match[field] = incoming[field];
+          }
+          match.feedUpdatedAt = result.fetchedAt || requestTime.toISOString();
+          if (before !== providerMatchSignature(match)) changedMatches.push(match);
+        }
+        for (const match of state.matches) {
+          if (match.provider === "cricketdata" && !match.feedUpdatedAt) {
+            match.feedUpdatedAt = result.fetchedAt || requestTime.toISOString();
+          }
+        }
+        await persist();
+        feedStatus.lastUpdatedAt = result.fetchedAt || requestTime.toISOString();
+        feedStatus.error = null;
+        feedStatus.stale = false;
+        if (result.quota && Number.isSafeInteger(result.quota.hitsToday)) {
+          feedStatus.requestsToday = Math.max(feedStatus.requestsToday, result.quota.hitsToday);
+          if (Number.isSafeInteger(result.quota.hitsLimit) && result.quota.hitsLimit > 0) {
+            feedStatus.dailyLimit = Math.min(cricketDailyLimit, result.quota.hitsLimit);
+            providerQuotaReached = result.quota.hitsToday >= result.quota.hitsLimit;
+          }
+        }
+        await store.recordCricketFeedResult?.(feedStatus.lastUpdatedAt, null, providerQuotaReached);
+        for (const match of changedMatches) {
+          publish(match.id, { type: "score", match: currentMatch(match) });
+        }
+        for (const match of state.matches) {
+          if (match.provider === "cricketdata") {
+            publish(match.id, { type: "feed-status", feed: publicFeedStatus() });
+          }
+        }
+        return true;
+      } catch (error) {
+        for (const previous of previousMatches) {
+          if (previous.isNew) {
+            state.matches = state.matches.filter((match) => match !== previous.match);
+          } else {
+            Object.assign(previous.match, previous.fields);
+          }
+        }
+        const message = error && error.message === "CRICKET_API_KEY is required when the cricket feed is enabled."
+          ? error.message
+          : "Cricket data feed request failed; showing the last successful data.";
+        console.error(message, error && error.message);
+        feedStatus.error = message;
+        feedStatus.stale = true;
+        try {
+          await store.recordCricketFeedResult?.(null, message);
+        } catch (statusError) {
+          console.error("Could not persist cricket feed error state:", statusError.message);
+        }
+        for (const match of state.matches) {
+          if (match.provider === "cricketdata") {
+            publish(match.id, { type: "feed-status", feed: publicFeedStatus() });
+          }
+        }
+        return false;
+      }
+    })();
+    try {
+      return await cricketFeedPoll;
+    } finally {
+      cricketFeedPoll = null;
+    }
   }
 
   function authRateLimited(request) {
@@ -629,7 +816,7 @@ function createSystem(options = {}) {
       return sendJson(response, 200, { token: signToken(user, secret), user: publicUser(user) });
     }
     if (request.method === "GET" && pathname === "/api/matches") {
-      return sendJson(response, 200, { matches: state.matches.map(currentMatch) });
+      return sendJson(response, 200, { matches: state.matches.map(currentMatch), feed: publicFeedStatus() });
     }
 
     const ballsMatch = pathname.match(/^\/api\/matches\/([^/]+)\/balls$/);
@@ -671,6 +858,9 @@ function createSystem(options = {}) {
       if (!user && action !== "ask") return sendJson(response, 401, { error: "Sign in to continue." });
       const body = await readBody(request);
       if (action === "predictions") {
+        if (match.provider) {
+          return sendJson(response, 409, { error: "Predictions need delivery-level data, which this provider feed does not supply." });
+        }
         const innings = Number(body.innings);
         const over = Number(body.over);
         if (match.status !== "LIVE") return sendJson(response, 409, { error: "Predictions are paused during the innings break." });
@@ -728,12 +918,16 @@ function createSystem(options = {}) {
         return sendJson(response, 201, { message });
       }
       if (action === "ask") {
+        if (match.provider) {
+          return sendJson(response, 409, { error: "This provider supplies match scores only; no delivery-level facts are available." });
+        }
         const question = typeof body.question === "string" ? body.question.trim() : "";
         if (!question || question.length > 500) return sendJson(response, 400, { error: "Ask a question between 1 and 500 characters." });
         return sendJson(response, 200, { answer: await answerQuestion(match, question) });
       }
       if (action === "simulate") {
         if (user.role !== "admin") return sendJson(response, 403, { error: "Admin role required." });
+        if (match.provider) return sendJson(response, 409, { error: "Provider matches cannot be simulated." });
         if (match.status !== "LIVE") return sendJson(response, 409, { error: "The match is between innings." });
         if (ballInFlight) return sendJson(response, 409, { error: "A delivery is already being committed." });
         const ball = await addBall(match);
@@ -882,6 +1076,19 @@ function createSystem(options = {}) {
   async function load() {
     const stored = await store.load();
     if (stored) Object.assign(state, stored);
+    if (cricketFeedEnabled) {
+      const savedFeedState = await store.getCricketFeedState?.();
+      if (savedFeedState) {
+        feedStatus.lastUpdatedAt = savedFeedState.lastUpdatedAt || null;
+        feedStatus.error = savedFeedState.lastError || null;
+        feedStatus.stale = Boolean(savedFeedState.lastError);
+        feedStatus.requestsToday = savedFeedState.requestDate === new Date().toISOString().slice(0, 10)
+          ? savedFeedState.requestCount
+          : 0;
+        providerQuotaReached = Boolean(savedFeedState.quotaReached) &&
+          savedFeedState.requestDate === new Date().toISOString().slice(0, 10);
+      }
+    }
   }
 
   async function listen(port = Number(process.env.PORT) || 3000, host = process.env.HOST || "0.0.0.0") {
@@ -904,11 +1111,19 @@ function createSystem(options = {}) {
       }, SIMULATOR_INTERVAL_MS);
       simulator.unref();
     }
+    if (cricketFeedEnabled) {
+      pollCricketFeed().catch((error) => console.error("Could not poll cricket data feed:", error));
+      cricketFeedTimer = setInterval(() => {
+        pollCricketFeed().catch((error) => console.error("Could not poll cricket data feed:", error));
+      }, options.cricketPollIntervalMs || cricketPollIntervalSeconds * 1_000);
+      cricketFeedTimer.unref();
+    }
     return httpServer.address();
   }
 
   async function close() {
     if (simulator) clearInterval(simulator);
+    if (cricketFeedTimer) clearInterval(cricketFeedTimer);
     if (nextInningsTimer) clearTimeout(nextInningsTimer);
     clearInterval(chatRateLimitCleanup);
     for (const room of clients.values()) {
@@ -1029,7 +1244,7 @@ function createSystem(options = {}) {
     });
   });
 
-  return { listen, close, state, addBall, httpServer };
+  return { listen, close, state, addBall, pollCricketFeed, httpServer };
 }
 
 function hashPassword(password, salt) {

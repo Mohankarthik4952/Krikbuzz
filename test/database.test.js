@@ -16,10 +16,12 @@ test("disabled demo mode does not seed a match and still persists users", async 
     },
     match: {
       findUnique: async () => null,
+      findMany: async () => [],
       upsert: async () => {
         throw new Error("Disabled demo mode must not seed a match.");
       },
     },
+    $transaction: async (operation) => operation({ user: prisma.user }),
   };
   const store = createStore({ prisma });
   const user = {

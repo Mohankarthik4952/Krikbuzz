@@ -21,25 +21,45 @@ model User {
 }
 
 model Match {
-  id          String           @id
-  title       String
-  homeTeam    String
-  awayTeam    String
-  battingTeam String
-  bowlingTeam String
-  status      String           @default("LIVE")
-  innings     Int              @default(1)
-  cycle       Int              @default(1)
-  runs        Int              @default(0)
-  wickets     Int              @default(0)
-  legalBalls  Int              @default(0)
-  nextSeq     Int              @default(1)
-  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
-  balls       Ball[]
-  predictions Prediction[]
-  chat        ChatMessage[]
-  summaries   InningsSummary[]
+  id              String           @id
+  title           String
+  homeTeam        String
+  awayTeam        String
+  battingTeam     String
+  bowlingTeam     String
+  status          String           @default("LIVE")
+  innings         Int              @default(1)
+  cycle           Int              @default(1)
+  runs            Int              @default(0)
+  wickets         Int              @default(0)
+  legalBalls      Int              @default(0)
+  nextSeq         Int              @default(1)
+  provider        String?
+  externalMatchId String?
+  matchType       String?
+  statusText      String?
+  homeScore       String?
+  awayScore       String?
+  startTime       DateTime?        @db.Timestamptz(3)
+  feedUpdatedAt   DateTime?        @db.Timestamptz(3)
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+  balls           Ball[]
+  predictions     Prediction[]
+  chat            ChatMessage[]
+  summaries       InningsSummary[]
+
+  @@unique([provider, externalMatchId])
+}
+
+model CricketFeedState {
+  id              String    @id
+  lastRequestedAt DateTime? @db.Timestamptz(3)
+  lastUpdatedAt   DateTime? @db.Timestamptz(3)
+  lastError       String?
+  requestDate     String?
+  requestCount    Int       @default(0)
+  quotaReached    Boolean   @default(false)
 }
 
 model Ball {

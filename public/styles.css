@@ -99,6 +99,8 @@ h3 { color: var(--navy); font-size: 15px; font-weight: 700; }
 .loading-card { justify-content: center; border-style: solid; background: var(--surface); }
 .error-card { border-style: solid; border-color: #f0c6c3; color: var(--red); background: #fffafa; }
 .error-card p { margin: 0; }
+.feed-status { margin: 12px 0; color: var(--muted); font-size: 11px; }
+.feed-status.is-stale, .stale-label { color: var(--red); }
 .spinner { width: 18px; height: 18px; flex: 0 0 auto; border: 2px solid #d5e5e1; border-top-color: var(--teal); border-radius: 50%; animation: spin .75s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -111,6 +113,10 @@ h3 { color: var(--navy); font-size: 15px; font-weight: 700; }
 .connection-state.is-connected::before { background: #63d3b1; box-shadow: 0 0 0 3px #63d3b122; }
 .connection-state.is-error::before { background: #ff8984; }
 .scoreboard-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, .7fr) minmax(0, 1fr); align-items: center; gap: 16px; padding: 25px 32px 22px; }
+.provider-scoreboard .score-team-label { display: block; }
+.provider-scoreboard .score-team-number { overflow-wrap: anywhere; font-size: clamp(18px, 3vw, 29px); }
+.provider-scoreboard .score-vs small { display: block; margin-top: 6px; color: #b7c8d1; }
+.scoreboard-footer .stale-label { color: #ffaaa4; }
 .score-team { min-width: 0; }
 .score-team-away { text-align: right; }
 .score-team-label { display: flex; align-items: center; gap: 10px; color: #ecf1f5; font-size: 17px; font-weight: 730; }
@@ -136,6 +142,7 @@ h3 { color: var(--navy); font-size: 15px; font-weight: 700; }
 .match-tab[aria-selected="true"] { color: var(--teal-dark); background: #e8f4f1; }
 .match-tab[aria-selected="true"]::after { position: absolute; right: 12px; bottom: -2px; left: 12px; height: 3px; border-radius: 3px; background: var(--teal); content: ""; }
 .match-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, .78fr); align-items: start; gap: 17px; }
+.match-layout-provider { grid-template-columns: minmax(0, 1fr); }
 .match-primary, .match-sidebar { display: grid; min-width: 0; gap: 15px; }
 .surface-card { min-width: 0; padding: 20px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 3px 12px rgb(16 35 59 / 3%); }
 .surface-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 15px; }

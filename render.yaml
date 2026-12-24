@@ -15,6 +15,14 @@ services:
         value: 0.0.0.0
       - key: SIMULATOR_ENABLED
         value: "false"
+      - key: CRICKET_FEED_ENABLED
+        value: "false"
+      - key: CRICKET_POLL_INTERVAL_SECONDS
+        value: "900"
+      - key: CRICKET_FEED_DAILY_LIMIT
+        value: "100"
+      - key: CRICKET_API_KEY
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
