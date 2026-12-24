@@ -92,6 +92,98 @@ test("health and login satisfy the API contract", async () => {
   assert.equal(invalidLogin.status, 401);
 });
 
+test("only admins can create valid matches and new matches appear in the shared list", async () => {
+  const input = {
+    homeTeam: "New Zealand",
+    awayTeam: "Pakistan",
+    title: "New Zealand vs Pakistan",
+    format: "T20",
+    startTime: "2027-01-15T10:00:00.000Z",
+    status: "UPCOMING",
+  };
+  const guest = await post("/api/matches", null, input);
+  assert.equal(guest.status, 401);
+  const fan = await post("/api/matches", fanToken, input);
+  assert.equal(fan.status, 403);
+
+  const invalid = await post("/api/matches", adminToken, { ...input, status: "COMPLETED" });
+  assert.equal(invalid.status, 400);
+
+  const created = await post("/api/matches", adminToken, input);
+  assert.equal(created.status, 201);
+  assert.equal(created.body.match.title, input.title);
+  assert.equal(created.body.match.homeTeam, input.homeTeam);
+  assert.equal(created.body.match.awayTeam, input.awayTeam);
+  assert.equal(created.body.match.matchType, input.format);
+  assert.equal(created.body.match.status, input.status);
+  assert.equal(created.body.match.startTime, input.startTime);
+
+  const matchesResponse = await fetch(`${baseUrl}/api/matches`);
+  const matches = await matchesResponse.json();
+  assert.ok(matches.matches.some((match) => match.id === created.body.match.id));
+});
+
+test("admin-created matches reload from persisted store state after server restart", async () => {
+  const persistedState = { users: [], matches: [] };
+  const store = {
+    async load() {
+      return JSON.parse(JSON.stringify(persistedState));
+    },
+    async persist(state) {
+      Object.assign(persistedState, JSON.parse(JSON.stringify(state)));
+    },
+    async updateCommentary() {},
+    async healthCheck() {},
+    async disconnect() {},
+  };
+  let firstServer;
+  let restartedServer;
+  async function send(base, route, body, token, headers = {}) {
+    const response = await fetch(`${base}${route}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  try {
+    firstServer = createSystem({ store, simulator: false });
+    const firstAddress = await firstServer.listen(0, "127.0.0.1");
+    const firstUrl = `http://127.0.0.1:${firstAddress.port}`;
+    const signup = await send(firstUrl, "/api/auth/signup", {
+      email: process.env.ADMIN_EMAIL,
+      name: "Restart Admin",
+      password: "restart-admin-pass",
+    }, null, { "X-Admin-Bootstrap-Token": process.env.ADMIN_BOOTSTRAP_TOKEN });
+    assert.equal(signup.status, 201);
+    const created = await send(firstUrl, "/api/matches", {
+      homeTeam: "Sri Lanka",
+      awayTeam: "Bangladesh",
+      title: "Sri Lanka vs Bangladesh",
+      format: "TEST",
+      startTime: "2027-02-01T04:00:00.000Z",
+      status: "UPCOMING",
+    }, signup.body.token);
+    assert.equal(created.status, 201);
+    await firstServer.close();
+    firstServer = null;
+
+    restartedServer = createSystem({ store, simulator: false });
+    const restartedAddress = await restartedServer.listen(0, "127.0.0.1");
+    const response = await fetch(`http://127.0.0.1:${restartedAddress.port}/api/matches`);
+    const matches = await response.json();
+    assert.ok(matches.matches.some((match) => match.id === created.body.match.id));
+  } finally {
+    if (firstServer) await firstServer.close();
+    if (restartedServer) await restartedServer.close();
+  }
+});
+
 test("demo match data and simulator require SIMULATOR_ENABLED=true", async () => {
   const previous = {
     SIMULATOR_ENABLED: process.env.SIMULATOR_ENABLED,

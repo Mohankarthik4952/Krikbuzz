@@ -49,6 +49,9 @@
     authMessage: null,
     adminPending: false,
     adminMessage: null,
+    createMatchOpen: false,
+    createMatchPending: false,
+    createMatchMessage: null,
     token: localStorage.getItem("krikbuzz-token"),
     user: readStoredUser(),
   };
@@ -211,12 +214,16 @@
           <h1>Cricket, in real time.</h1>
           <p class="page-subtitle">Follow every delivery, read the match as it unfolds, and join the conversation.</p>
         </div>
-        ${state.matchesLoading ? '<span class="connection-state">Refreshing matches</span>' : ""}
+        <div class="page-intro-actions">
+          ${state.matchesLoading ? '<span class="connection-state">Refreshing matches</span>' : ""}
+          ${state.user && state.user.role === "admin" ? `<button class="primary-button" type="button" data-action="toggle-create-match" aria-expanded="${state.createMatchOpen}">${state.createMatchOpen ? "Close form" : "Create match"}</button>` : ""}
+        </div>
       </section>
       <section class="matches-banner" aria-label="Krikbuzz match centre">
         <div><p class="eyebrow">WELCOME TO KRIKBUZZ LIVE</p><h2>One match. Every moment.</h2><p>Live scores and match features appear here when the server has match data.</p></div>
         <div class="banner-mark" aria-hidden="true">K</div>
       </section>
+      ${state.user && state.user.role === "admin" && state.createMatchOpen ? renderCreateMatchForm() : ""}
         ${state.feedStatus.enabled ? `<p class="feed-status ${state.feedStatus.stale ? "is-stale" : ""}" role="status">${state.feedStatus.stale ? "Cricket feed is stale" : "Cricket feed"}${state.feedStatus.lastUpdatedAt ? ` · Last updated ${escapeHtml(new Date(state.feedStatus.lastUpdatedAt).toLocaleString())}` : " · Waiting for first update"}${state.feedStatus.error ? ` · ${escapeHtml(state.feedStatus.error)}` : ""}</p>` : ""}
       ${state.matchesError ? `<div class="error-card" role="alert"><p>${escapeHtml(state.matchesError)}</p></div>` : ""}
       <div class="matches-groups">
@@ -226,6 +233,26 @@
         ${other.length ? renderMatchSection("Other matches", other, null, "No other matches.", "Matches with a different server status.") : ""}
         ${matches.length === 0 ? '<p class="muted-copy">No match data is currently available. No scores are being fabricated.</p>' : ""}
       </div>
+    `;
+  }
+
+  function renderCreateMatchForm() {
+    return `
+      <section class="surface-card create-match-card" aria-labelledby="create-match-title">
+        <div class="surface-card-heading"><div><h2 id="create-match-title">Create a match</h2><p>New matches are visible to everyone in the shared match centre.</p></div></div>
+        <form id="create-match-form" class="feature-form">
+          <div class="create-match-fields">
+            <label class="form-label" for="match-home-team">Home team<input id="match-home-team" class="text-input" name="homeTeam" type="text" maxlength="60" required data-preserve="create-home-team"></label>
+            <label class="form-label" for="match-away-team">Away team<input id="match-away-team" class="text-input" name="awayTeam" type="text" maxlength="60" required data-preserve="create-away-team"></label>
+            <label class="form-label" for="match-title">Match title<input id="match-title" class="text-input" name="title" type="text" maxlength="120" required data-preserve="create-title"></label>
+            <label class="form-label" for="match-format">Format<select id="match-format" class="text-input" name="format" required data-preserve="create-format"><option value="T10">T10</option><option value="T20" selected>T20</option><option value="ODI">ODI</option><option value="TEST">Test</option></select></label>
+            <label class="form-label" for="match-start-time">Start time<input id="match-start-time" class="text-input" name="startTime" type="datetime-local" required data-preserve="create-start-time"></label>
+            <label class="form-label" for="match-status">Status<select id="match-status" class="text-input" name="status" required data-preserve="create-status"><option value="UPCOMING" selected>Upcoming</option><option value="LIVE">Live</option></select></label>
+          </div>
+          <div class="inline-actions"><button class="primary-button" type="submit" ${state.createMatchPending ? "disabled" : ""}>${state.createMatchPending ? "Creating…" : "Create match"}</button></div>
+          ${renderMessage(state.createMatchMessage)}
+        </form>
+      </section>
     `;
   }
 
@@ -828,6 +855,43 @@
     return matchesRequest;
   }
 
+  async function submitCreateMatch(form) {
+    if (!state.user || state.user.role !== "admin" || state.createMatchPending) return;
+    const data = new FormData(form);
+    const startTimeValue = data.get("startTime");
+    const startTime = typeof startTimeValue === "string" ? new Date(startTimeValue) : null;
+    if (!startTime || !Number.isFinite(startTime.getTime())) {
+      state.createMatchMessage = { kind: "error", text: "Enter a valid match start time." };
+      render();
+      return;
+    }
+
+    state.createMatchPending = true;
+    state.createMatchMessage = { kind: "pending", text: "Creating match…" };
+    render();
+    try {
+      const result = await api("/api/matches", {
+        method: "POST",
+        body: JSON.stringify({
+          homeTeam: data.get("homeTeam"),
+          awayTeam: data.get("awayTeam"),
+          title: data.get("title"),
+          format: data.get("format"),
+          startTime: startTime.toISOString(),
+          status: data.get("status"),
+        }),
+      });
+      state.createMatchMessage = { kind: "success", text: `${result.match.title} created and added to the match centre.` };
+      state.matchesStale = true;
+      await refreshMatches();
+    } catch (error) {
+      state.createMatchMessage = { kind: "error", text: error.message };
+    } finally {
+      state.createMatchPending = false;
+      render();
+    }
+  }
+
   let matchRequestId = 0;
   async function openMatch(id, reconnect) {
     const requestId = ++matchRequestId;
@@ -1299,6 +1363,10 @@
     if (action.dataset.action === "retry-matches") {
       state.matchesLoaded = false;
       refreshMatches();
+    } else if (action.dataset.action === "toggle-create-match") {
+      state.createMatchOpen = !state.createMatchOpen;
+      state.createMatchMessage = null;
+      render();
     } else if (action.dataset.action === "retry-match" && state.route.page === "match") {
       openMatch(state.route.id, false);
     } else if (action.dataset.action === "simulate") {
@@ -1314,6 +1382,8 @@
     if (event.target.id === "auth-form") {
       const returnTo = new URLSearchParams(window.location.search).get("returnTo");
       renderAccount(returnTo);
+    } else if (event.target.id === "create-match-form") {
+      submitCreateMatch(event.target);
     } else if (event.target.id === "prediction-form") {
       submitPrediction(event.target);
     } else if (event.target.id === "chat-form") {

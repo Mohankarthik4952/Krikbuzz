@@ -818,6 +818,71 @@ function createSystem(options = {}) {
     if (request.method === "GET" && pathname === "/api/matches") {
       return sendJson(response, 200, { matches: state.matches.map(currentMatch), feed: publicFeedStatus() });
     }
+    if (request.method === "POST" && pathname === "/api/matches") {
+      const user = authenticate(request);
+      if (!user) return sendJson(response, 401, { error: "Sign in as an administrator to create a match." });
+      if (user.role !== "admin") return sendJson(response, 403, { error: "Admin role required." });
+
+      const body = await readBody(request);
+      const homeTeam = typeof body.homeTeam === "string" ? body.homeTeam.trim() : "";
+      const awayTeam = typeof body.awayTeam === "string" ? body.awayTeam.trim() : "";
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const matchType = typeof body.format === "string" ? body.format.trim().toUpperCase() : "";
+      const status = typeof body.status === "string" ? body.status.trim().toUpperCase() : "";
+      const startTime = typeof body.startTime === "string" ? new Date(body.startTime) : null;
+      if (!homeTeam || homeTeam.length > 60 || !awayTeam || awayTeam.length > 60 ||
+        homeTeam.toLowerCase() === awayTeam.toLowerCase()) {
+        return sendJson(response, 400, { error: "Enter two different team names, each 1 to 60 characters." });
+      }
+      if (!title || title.length > 120) {
+        return sendJson(response, 400, { error: "Enter a match title between 1 and 120 characters." });
+      }
+      if (!["T10", "T20", "ODI", "TEST"].includes(matchType)) {
+        return sendJson(response, 400, { error: "Choose a supported match format: T10, T20, ODI, or Test." });
+      }
+      if (!(startTime instanceof Date) || !Number.isFinite(startTime.getTime())) {
+        return sendJson(response, 400, { error: "Enter a valid match start time." });
+      }
+      if (status !== "UPCOMING" && status !== "LIVE") {
+        return sendJson(response, 400, { error: "Match status must be upcoming or live." });
+      }
+
+      const match = {
+        id: crypto.randomUUID(),
+        title,
+        homeTeam,
+        awayTeam,
+        battingTeam: status === "LIVE" ? homeTeam : "",
+        bowlingTeam: status === "LIVE" ? awayTeam : "",
+        status,
+        innings: 1,
+        cycle: 1,
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        nextSeq: 1,
+        provider: null,
+        externalMatchId: null,
+        matchType,
+        statusText: null,
+        homeScore: null,
+        awayScore: null,
+        startTime: startTime.toISOString(),
+        feedUpdatedAt: null,
+        balls: [],
+        predictions: [],
+        chat: [],
+        summaries: [],
+      };
+      state.matches.push(match);
+      try {
+        await persist();
+      } catch (error) {
+        state.matches = state.matches.filter((item) => item !== match);
+        throw error;
+      }
+      return sendJson(response, 201, { match: currentMatch(match) });
+    }
 
     const ballsMatch = pathname.match(/^\/api\/matches\/([^/]+)\/balls$/);
     if (request.method === "GET" && ballsMatch) {

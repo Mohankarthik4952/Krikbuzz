@@ -49,6 +49,16 @@ test("Prisma PostgreSQL preserves users, predictions, chat, and delivery replay"
     }, { "X-Admin-Bootstrap-Token": process.env.ADMIN_BOOTSTRAP_TOKEN });
     assert.equal(signup.status, 201);
 
+    const createdMatch = await request(baseUrl, "/api/matches", signup.body.token, {
+      homeTeam: "New Zealand",
+      awayTeam: "Pakistan",
+      title: `Restart check ${crypto.randomUUID()}`,
+      format: "ODI",
+      startTime: "2027-01-15T10:00:00.000Z",
+      status: "UPCOMING",
+    });
+    assert.equal(createdMatch.status, 201);
+
     const prediction = await request(baseUrl, "/api/matches/demo/predictions", signup.body.token, {
       innings: 1,
       over: 1,
@@ -73,6 +83,13 @@ test("Prisma PostgreSQL preserves users, predictions, chat, and delivery replay"
     const login = await request(recoveredUrl, "/api/auth/login", null, { email, password });
     assert.equal(login.status, 200);
     assert.equal(login.body.user.role, "admin");
+    const recoveredMatches = await fetch(`${recoveredUrl}/api/matches`);
+    const recoveredMatchList = await recoveredMatches.json();
+    const recoveredMatch = recoveredMatchList.matches.find((match) => match.id === createdMatch.body.match.id);
+    assert.ok(recoveredMatch);
+    assert.equal(recoveredMatch.title, createdMatch.body.match.title);
+    assert.equal(recoveredMatch.matchType, "ODI");
+    assert.equal(recoveredMatch.status, "UPCOMING");
 
     const ballsResponse = await fetch(`${recoveredUrl}/api/matches/demo/balls?since=${seq - 1}`);
     const balls = await ballsResponse.json();
