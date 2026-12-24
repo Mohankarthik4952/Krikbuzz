@@ -21,27 +21,39 @@ function createStore(options = {}) {
 
   async function load() {
     await prisma.$connect();
-    const matchRow = await prisma.match.upsert({
-      where: { id: "demo" },
-      update: {},
-      create: {
-        id: "demo",
-        title: "India vs Australia",
-        homeTeam: "India",
-        awayTeam: "Australia",
-        battingTeam: "India",
-        bowlingTeam: "Australia",
-        status: "LIVE",
-        innings: 1,
-        cycle: 1,
-        runs: 0,
-        wickets: 0,
-        legalBalls: 0,
-        nextSeq: 1,
-      },
-    });
-    const [users, balls, predictions, chat, summaries] = await Promise.all([
+    const [users, matchRow] = await Promise.all([
       prisma.user.findMany({ orderBy: { createdAt: "asc" } }),
+      options.seedDemoMatch
+        ? prisma.match.upsert({
+          where: { id: "demo" },
+          update: {},
+          create: {
+            id: "demo",
+            title: "India vs Australia",
+            homeTeam: "India",
+            awayTeam: "Australia",
+            battingTeam: "India",
+            bowlingTeam: "Australia",
+            status: "LIVE",
+            innings: 1,
+            cycle: 1,
+            runs: 0,
+            wickets: 0,
+            legalBalls: 0,
+            nextSeq: 1,
+          },
+        })
+        : prisma.match.findUnique({ where: { id: "demo" } }),
+    ]);
+    if (!matchRow) {
+      for (const user of users) persistedUserIds.add(user.id);
+      return {
+        users: users.map(({ createdAt, ...user }) => ({ ...user, createdAt: createdAt.toISOString() })),
+        matches: [],
+      };
+    }
+
+    const [balls, predictions, chat, summaries] = await Promise.all([
       prisma.ball.findMany({ where: { matchId: "demo" }, orderBy: { seq: "asc" } }),
       prisma.prediction.findMany({
         where: { matchId: "demo" },
@@ -111,8 +123,25 @@ function createStore(options = {}) {
 
   async function syncSnapshot(snapshot) {
     const match = snapshot.matches.find((item) => item.id === "demo");
-    if (!match) throw new Error("Cannot persist state without the demo match.");
     const newUsers = snapshot.users.filter((user) => !persistedUserIds.has(user.id));
+    if (!match) {
+      if (newUsers.length) {
+        await prisma.user.createMany({
+          data: newUsers.map((user) => ({
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            role: user.role,
+            salt: user.salt,
+            passwordHash: user.passwordHash,
+            createdAt: new Date(user.createdAt),
+          })),
+          skipDuplicates: true,
+        });
+        for (const user of newUsers) persistedUserIds.add(user.id);
+      }
+      return;
+    }
     const newBalls = match.balls.filter((ball) => ball.seq > persistedBallSeq);
     const newPredictions = match.predictions.filter((prediction) => !persistedPredictions.has(prediction.id));
     const changedPredictions = match.predictions.filter((prediction) => {

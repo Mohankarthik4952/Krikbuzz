@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a mobile-first cricket match centre with a continuously running demo match. It combines a live scorecard and delivery feed with replayable WebSockets, fan predictions, chat, and match answers grounded in recorded data.
+Krikbuzz Live is a mobile-first cricket match centre with an opt-in demo simulator. It combines a live scorecard and delivery feed with replayable WebSockets, fan predictions, chat, and match answers grounded in recorded data.
 
 ## Features
 
@@ -10,7 +10,7 @@ Krikbuzz Live is a mobile-first cricket match centre with a continuously running
 - **Fan chat:** authenticated, rate-limited chat with abuse moderation.
 - **Ask the Match:** answers use match data and decline questions the stored data cannot answer.
 - **Authentication and roles:** fan and admin accounts, hashed passwords, expiring bearer tokens, and server-enforced admin actions.
-- **Always-on demo:** the `demo` match simulator generates a delivery every 2.5 seconds.
+- **Opt-in demo:** set `SIMULATOR_ENABLED=true` to create the `demo` match and generate deliveries every 2.5 seconds. It defaults to `false`.
 
 ## Requirements
 
@@ -39,6 +39,7 @@ Krikbuzz Live is a mobile-first cricket match centre with a continuously running
    - `JWT_SECRET` to a new, private secret with at least 32 characters.
    - `ADMIN_EMAIL` to the email address that should receive the administrator role.
    - `ADMIN_BOOTSTRAP_TOKEN` to a separate private secret. Production admin signup requires it.
+   - Set `SIMULATOR_ENABLED=true` to run the local demo match. Leave it `false` to avoid creating demo match data.
 
    Keep `sslmode=require` on Neon connection URLs. Never commit `.env` or paste secret values into source files.
 
@@ -50,7 +51,7 @@ Krikbuzz Live is a mobile-first cricket match centre with a continuously running
    npm run dev
    ```
 
-5. Open [http://localhost:3000](http://localhost:3000). The demo match is available without signing in; sign up to use predictions and chat.
+5. Open [http://localhost:3000](http://localhost:3000). With `SIMULATOR_ENABLED=true`, the demo match is available without signing in; with it disabled, the app shows that no live match is available. Sign up to use predictions and chat when a match is active.
 
 The configured PostgreSQL database must already exist. Prisma migrations use `DIRECT_URL`; the app uses `DATABASE_URL`.
 
@@ -66,6 +67,7 @@ The configured PostgreSQL database must already exist. Prisma migrations use `DI
 | `NODE_ENV` | No | Set to `production` for a deployment |
 | `HOST` | No | Bind address; defaults to `0.0.0.0` |
 | `PORT` | No | HTTP port; defaults to `3000` |
+| `SIMULATOR_ENABLED` | No | Defaults to `false`; set to `true` to seed and run the demo match |
 | `AI_API_URL` | No | OpenAI-compatible chat-completions endpoint |
 | `AI_API_KEY` | No | API key for the optional AI provider |
 | `AI_MODEL` | No | Model name for the optional AI provider |
@@ -113,6 +115,7 @@ The standard suite includes API, authentication, prediction, chat, replay, and 5
 - Use Node.js 20 or newer and configure the environment variables above in the hosting provider's secret manager.
 - Use a managed PostgreSQL database and keep Neon SSL parameters on both database URLs.
 - Run `npm run db:generate` and `npm run db:migrate` as part of deployment before starting with `npm start`.
+- Set `SIMULATOR_ENABLED=true` only when intentionally enabling demo match writes; otherwise leave it `false`.
 - Set `NODE_ENV=production`, use unique JWT and admin bootstrap secrets, and protect the bootstrap token as a secret.
 - This implementation runs the simulator, API, and WebSocket hub in one process. Do not horizontally scale it as-is: instances would have independent simulators, rate limits, and WebSocket rooms. Shared coordination and load testing are needed before adding instances.
 

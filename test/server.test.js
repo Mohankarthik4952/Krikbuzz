@@ -25,14 +25,15 @@ async function post(route, token, body, extraHeaders = {}) {
 }
 
 test.before(async () => {
-  for (const key of ["ADMIN_EMAIL", "ADMIN_BOOTSTRAP_TOKEN", "JWT_SECRET", "NODE_ENV"]) {
+  for (const key of ["ADMIN_EMAIL", "ADMIN_BOOTSTRAP_TOKEN", "JWT_SECRET", "NODE_ENV", "SIMULATOR_ENABLED"]) {
     previousEnvironment[key] = process.env[key];
   }
   process.env.ADMIN_EMAIL = "admin@example.test";
   process.env.ADMIN_BOOTSTRAP_TOKEN = crypto.randomBytes(32).toString("hex");
   process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex");
   process.env.NODE_ENV = "production";
-  system = createSystem({ memory: true, simulator: false });
+  process.env.SIMULATOR_ENABLED = "false";
+  system = createSystem({ memory: true, simulator: false, seedDemoMatch: true });
   const address = await system.listen(0, "127.0.0.1");
   baseUrl = `http://127.0.0.1:${address.port}`;
 
@@ -70,6 +71,11 @@ test("health and login satisfy the API contract", async () => {
   const health = await fetch(`${baseUrl}/api/health`);
   assert.deepEqual(await health.json(), { status: "ok" });
   assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+  for (const route of ["/", "/matches/demo?tab=scorecard", "/account"]) {
+    const page = await fetch(`${baseUrl}${route}`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-type"), /text\/html/);
+  }
   const matches = await fetch(`${baseUrl}/api/matches`);
   assert.equal((await matches.json()).matches[0].id, "demo");
   const login = await post("/api/auth/login", null, {
@@ -84,6 +90,60 @@ test("health and login satisfy the API contract", async () => {
     password: "wrong-password",
   });
   assert.equal(invalidLogin.status, 401);
+});
+
+test("demo match data and simulator require SIMULATOR_ENABLED=true", async () => {
+  const previous = {
+    SIMULATOR_ENABLED: process.env.SIMULATOR_ENABLED,
+    AI_API_URL: process.env.AI_API_URL,
+    AI_API_KEY: process.env.AI_API_KEY,
+    AI_MODEL: process.env.AI_MODEL,
+  };
+  let disabledSystem;
+  let enabledSystem;
+  try {
+    delete process.env.AI_API_URL;
+    delete process.env.AI_API_KEY;
+    delete process.env.AI_MODEL;
+    process.env.SIMULATOR_ENABLED = "false";
+    disabledSystem = createSystem({ memory: true });
+    const disabledAddress = await disabledSystem.listen(0, "127.0.0.1");
+    const disabledMatches = await fetch(`http://127.0.0.1:${disabledAddress.port}/api/matches`);
+    assert.deepEqual((await disabledMatches.json()).matches, []);
+    await disabledSystem.close();
+    disabledSystem = null;
+
+    process.env.SIMULATOR_ENABLED = "true";
+    enabledSystem = createSystem({ memory: true });
+    await enabledSystem.listen(0, "127.0.0.1");
+    const demoMatch = enabledSystem.state.matches.find((match) => match.id === "demo");
+    assert.ok(demoMatch);
+    const deadline = Date.now() + 5_000;
+    while (!demoMatch.balls.length && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(demoMatch.balls.length > 0);
+  } finally {
+    if (disabledSystem) await disabledSystem.close();
+    if (enabledSystem) await enabledSystem.close();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+test("disabled simulator does not advance an existing innings break on startup", async () => {
+  const systemWithoutSimulation = createSystem({ memory: true, seedDemoMatch: true });
+  const match = systemWithoutSimulation.state.matches[0];
+  match.status = "BREAK";
+  try {
+    await systemWithoutSimulation.listen(0, "127.0.0.1");
+    await new Promise((resolve) => setTimeout(resolve, 2_200));
+    assert.equal(match.status, "BREAK");
+  } finally {
+    await systemWithoutSimulation.close();
+  }
 });
 
 test("signup validates input and rejects concurrent duplicate emails", async () => {
@@ -235,7 +295,7 @@ test("live balls are queued until a delayed history replay completes", async () 
     async healthCheck() {},
     async disconnect() {},
   };
-  const delayedSystem = createSystem({ store: delayedStore, simulator: false });
+  const delayedSystem = createSystem({ store: delayedStore, simulator: false, seedDemoMatch: true });
   let socket;
   try {
     const address = await delayedSystem.listen(0, "127.0.0.1");

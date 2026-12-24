@@ -30,10 +30,10 @@ const BLOCKED_CHAT_PATTERNS = [
   /\b(?:kill yourself|go die|rape)\b/i,
 ];
 
-function makeInitialState() {
+function makeInitialState(seedDemoMatch) {
   return {
     users: [],
-    matches: [
+    matches: seedDemoMatch ? [
       {
         id: "demo",
         title: "India vs Australia",
@@ -53,7 +53,7 @@ function makeInitialState() {
         chat: [],
         summaries: [],
       },
-    ],
+    ] : [],
   };
 }
 
@@ -322,7 +322,12 @@ function scorePredictions(match, innings, overNumber) {
 }
 
 function createSystem(options = {}) {
-  const store = options.store || createStore(options);
+  const simulatorConfigured = (process.env.SIMULATOR_ENABLED || "").toLowerCase() === "true";
+  const simulatorEnabled = options.simulator === undefined ? simulatorConfigured : options.simulator === true;
+  const seedDemoMatch = options.seedDemoMatch === undefined
+    ? simulatorConfigured || options.simulator === true
+    : options.seedDemoMatch === true;
+  const store = options.store || createStore({ ...options, seedDemoMatch });
   const secret = process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex");
   if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
     throw new Error("JWT_SECRET must be set to at least 32 characters in production.");
@@ -332,7 +337,7 @@ function createSystem(options = {}) {
   if (process.env.NODE_ENV === "production" && adminEmail && adminBootstrapToken.length < 32) {
     throw new Error("ADMIN_BOOTSTRAP_TOKEN must be set to at least 32 characters when ADMIN_EMAIL is configured in production.");
   }
-  const state = makeInitialState();
+  const state = makeInitialState(seedDemoMatch);
   const clients = new Map();
   const chatTimes = new Map();
   const authAttempts = new Map();
@@ -742,6 +747,9 @@ function createSystem(options = {}) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return sendJson(response, 404, { error: "Route not found." });
     }
+    if (pathname === "/matches" || /^\/matches\/[^/]+\/?$/.test(pathname) || pathname === "/account") {
+      return serveStatic("/index.html", request.method, response);
+    }
     return serveStatic(pathname, request.method, response);
   }
 
@@ -886,8 +894,8 @@ function createSystem(options = {}) {
     listening = true;
     httpServer.removeAllListeners("error");
     const match = findMatch("demo");
-    if (match && match.status === "BREAK") scheduleNextInnings(match);
-    if (options.simulator !== false) {
+    if (simulatorEnabled && match && match.status === "BREAK") scheduleNextInnings(match);
+    if (simulatorEnabled) {
       simulator = setInterval(() => {
         const match = findMatch("demo");
         if (match && !ballInFlight) {
@@ -1089,9 +1097,10 @@ async function serveStatic(pathname, method, response) {
       ".svg": "image/svg+xml",
       ".png": "image/png",
     };
+    const extension = path.extname(filePath);
     response.writeHead(200, {
-      "Content-Type": contentTypes[path.extname(filePath)] || "application/octet-stream",
-      "Cache-Control": path.extname(filePath) === ".html" ? "no-cache" : "public, max-age=3600",
+      "Content-Type": contentTypes[extension] || "application/octet-stream",
+      "Cache-Control": [".html", ".js", ".css"].includes(extension) ? "no-cache" : "public, max-age=3600",
       ...SECURITY_HEADERS,
     });
     response.end(method === "HEAD" ? undefined : file);

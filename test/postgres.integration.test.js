@@ -39,7 +39,7 @@ test("Prisma PostgreSQL preserves users, predictions, chat, and delivery replay"
   }
 
   try {
-    system = createSystem({ simulator: false });
+    system = createSystem({ simulator: false, seedDemoMatch: true });
     const address = await system.listen(0, "127.0.0.1");
     const baseUrl = `http://127.0.0.1:${address.port}`;
     const signup = await request(baseUrl, "/api/auth/signup", null, {
@@ -65,7 +65,7 @@ test("Prisma PostgreSQL preserves users, predictions, chat, and delivery replay"
     await system.close();
     system = null;
 
-    system = createSystem({ simulator: false });
+    system = createSystem({ simulator: false, seedDemoMatch: true });
     const recoveredAddress = await system.listen(0, "127.0.0.1");
     const recoveredUrl = `http://127.0.0.1:${recoveredAddress.port}`;
     const health = await fetch(`${recoveredUrl}/api/health`);
